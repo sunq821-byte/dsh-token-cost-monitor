@@ -46,6 +46,7 @@ window.__ModuleLoader__.load({
       'panel.session.unavailable': '暂无带 usage 的模型调用',
       'panel.session.partialUnpriced': '部分模型价格未配置，累计费用仅含已配置模型',
       'panel.calls.title': '费用明细',
+      'panel.calls.time': '时间',
       'panel.calls.model': '模型',
       'panel.calls.input': '输入',
       'panel.calls.output': '输出',
@@ -78,6 +79,7 @@ window.__ModuleLoader__.load({
       'panel.session.unavailable': 'No billed model calls yet',
       'panel.session.partialUnpriced': 'Some models have no configured price; the total covers priced models only',
       'panel.calls.title': 'Call detail',
+      'panel.calls.time': 'Time',
       'panel.calls.model': 'Model',
       'panel.calls.input': 'In',
       'panel.calls.output': 'Out',
@@ -102,6 +104,15 @@ window.__ModuleLoader__.load({
     function formatAmount(value, currency) {
       const text = typeof value === 'string' ? value : String(value ?? '');
       return currency === 'CNY' ? `¥${text}` : `${text} ${currency}`;
+    }
+
+    function formatTime(ms) {
+      if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+      const date = new Date(ms);
+      if (Number.isNaN(date.getTime())) return '—';
+      const pad = (value) => String(value).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+        + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
     }
 
     // --- Balance fetch (module-level cache) -----------------------------
@@ -260,6 +271,7 @@ window.__ModuleLoader__.load({
       return h('table', { className: 'wcm-table' },
         h('thead', null,
           h('tr', null,
+            h('th', null, t('panel.calls.time')),
             h('th', null, t('panel.calls.model')),
             h('th', null, t('panel.calls.input')),
             h('th', null, t('panel.calls.output')),
@@ -269,6 +281,7 @@ window.__ModuleLoader__.load({
         ),
         h('tbody', null, calls.map((call, index) =>
           h('tr', { key: index },
+            h('td', { className: 'wcm-time' }, formatTime(call.time)),
             h('td', { className: 'wcm-model' }, call.model),
             h('td', null, formatCount(call.inputTokens)),
             h('td', null, formatCount(call.outputTokens)),
@@ -285,6 +298,21 @@ window.__ModuleLoader__.load({
       const useProjection = props.useProjection ?? (() => undefined);
       const cost = useProjection('tokenCost');
       const balance = useBalance();
+      const viewRef = React.useRef(null);
+
+      // The conversation shell reuses one scrollport across views; start this
+      // view at the top instead of where the previous view left it.
+      React.useEffect(() => {
+        const element = viewRef.current;
+        if (element === null) return;
+        let node = element;
+        let depth = 0;
+        while (node !== null && depth < 10) {
+          if (node.scrollTop > 0) node.scrollTop = 0;
+          node = node.parentElement;
+          depth += 1;
+        }
+      }, []);
 
       const balanceReady = balance.status === 'ready' && balance.data !== null;
       const balanceTotal = balanceReady ? formatAmount(balance.data.total, balance.data.currency) : '—';
@@ -300,7 +328,7 @@ window.__ModuleLoader__.load({
           ? t('panel.unpriced')
           : formatCost(costValue.total) ?? '—';
 
-      return h('div', { className: 'wcm-view' },
+      return h('div', { ref: viewRef, className: 'wcm-view' },
         h('style', null, CSS),
         h('div', { className: 'wcm-viewInner' },
           h('header', { className: 'wcm-viewHeader' },
@@ -566,6 +594,7 @@ window.__ModuleLoader__.load({
   .wcm-table tbody tr:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .wcm-model { white-space: nowrap; }
+.wcm-time { white-space: nowrap; color: var(--dsw-alias-label-tertiary); }
 .wcm-cost { font-weight: 500; }
 .wcm-empty { color: var(--dsw-alias-label-tertiary); }
 .wcm-note { color: var(--dsw-alias-label-tertiary); }

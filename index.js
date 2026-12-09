@@ -50,7 +50,9 @@ export async function apply(ctx, config) {
 
   await ctx.sessionProjections.register({
     key: 'tokenCost',
-    stateVersion: 1,
+    // v2 adds the per-call `time` field; invalidating v1 checkpoints rebuilds
+    // the state from the session log so existing calls get their times too.
+    stateVersion: 2,
     stateSchema: STATE_SCHEMA,
     init: () => ({ byModel: {}, calls: [], last: null, lastModel: null }),
     apply: fold,
@@ -128,6 +130,7 @@ function parseState(value) {
   for (const call of rawCalls) {
     if (call === null || typeof call !== 'object') continue;
     calls.push({
+      time: typeof call.time === 'number' && Number.isFinite(call.time) ? call.time : undefined,
       provider: typeof call.provider === 'string' ? call.provider : 'unknown',
       model: typeof call.model === 'string' ? call.model : 'unknown',
       inputTokens: numberOr(call.inputTokens, 0),
@@ -257,6 +260,7 @@ function fold(state, event) {
   const { turn, step } = event.data;
   const route = routeOf(event) ?? state.lastModel ?? { provider: 'unknown', model: 'unknown' };
   const buckets = bucketsOf(usage);
+  const callTime = typeof event.time === 'number' && Number.isFinite(event.time) ? event.time : undefined;
   const sameAttempt = state.last !== null && state.last.turn === turn && state.last.step === step;
 
   const calls = state.calls.slice();
@@ -265,9 +269,9 @@ function fold(state, event) {
   if (sameAttempt && calls.length > 0) {
     const previous = calls[calls.length - 1];
     byModel = addModel(byModel, previous.model, negate(previous), 0);
-    calls[calls.length - 1] = { provider: route.provider, model: route.model, ...buckets };
+    calls[calls.length - 1] = { time: callTime, provider: route.provider, model: route.model, ...buckets };
   } else {
-    calls.push({ provider: route.provider, model: route.model, ...buckets });
+    calls.push({ time: callTime, provider: route.provider, model: route.model, ...buckets });
     if (calls.length > MAX_CALLS) calls.splice(0, calls.length - MAX_CALLS);
   }
   byModel = addModel(byModel, route.model, buckets, sameAttempt ? 0 : 1);
@@ -342,6 +346,9 @@ function makeView(prices) {
       const price = prices[model];
       const priced = price !== undefined;
       return {
+        time: rawCall !== null && typeof rawCall === 'object' && typeof rawCall.time === 'number'
+          ? rawCall.time
+          : undefined,
         model,
         inputTokens: call.inputTokens,
         outputTokens: call.outputTokens,
