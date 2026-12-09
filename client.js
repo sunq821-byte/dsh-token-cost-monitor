@@ -1,0 +1,418 @@
+/**
+ * Client half of the token-cost monitor.
+ *
+ * Contributes one DSH session view (`conversation.view`) beside Chat and
+ * Trajectory: the tab opens a full-surface page with the account balance, the
+ * current conversation's accumulated cost, and the per-call detail. It is a
+ * session-scoped view, so switching sessions switches the figures with it.
+ *
+ * Real data:
+ * - cost comes from the host `tokenCost` session projection via `useProjection`;
+ * - balance is fetched from the loopback-only host route on mount and on
+ *   manual refresh (never on every render, never with the API key in the page).
+ */
+
+window.__ModuleLoader__.load({
+  id: '@local/dsh-token-cost-monitor',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+
+    const NS = 'token-cost-monitor';
+
+    // --- Locale ---------------------------------------------------------
+
+    const zh = {
+      'view.wallet': '余额',
+      'view.title': '余额与费用',
+      'panel.refresh': '刷新',
+      'panel.balance.title': '账户余额',
+      'panel.balance.total': '总余额',
+      'panel.balance.topUp': '充值余额',
+      'panel.balance.granted': '赠送余额',
+      'panel.balance.currency': '币种',
+      'panel.balance.updatedAt': '最近更新',
+      'panel.balance.loading': '正在查询余额…',
+      'panel.balance.error': '余额查询失败：{error}',
+      'panel.balance.refreshing': '刷新中…',
+      'panel.session.title': '当前对话',
+      'panel.session.cost': '累计费用',
+      'panel.session.input': '输入 Token',
+      'panel.session.output': '输出 Token',
+      'panel.session.cache': '缓存 Token',
+      'panel.session.model': '模型',
+      'panel.session.calls': 'API 调用次数',
+      'panel.session.unavailable': '暂无带 usage 的模型调用',
+      'panel.session.partialUnpriced': '部分模型价格未配置，累计费用仅含已配置模型',
+      'panel.calls.title': '费用明细',
+      'panel.calls.model': '模型',
+      'panel.calls.input': '输入',
+      'panel.calls.output': '输出',
+      'panel.calls.cache': '缓存',
+      'panel.calls.cost': '费用',
+      'panel.empty': '暂无调用记录',
+      'panel.unpriced': '价格未配置',
+    };
+
+    const en = {
+      'view.wallet': 'Balance',
+      'view.title': 'Balance & cost',
+      'panel.refresh': 'Refresh',
+      'panel.balance.title': 'Account balance',
+      'panel.balance.total': 'Total',
+      'panel.balance.topUp': 'Topped up',
+      'panel.balance.granted': 'Granted',
+      'panel.balance.currency': 'Currency',
+      'panel.balance.updatedAt': 'Updated',
+      'panel.balance.loading': 'Loading balance…',
+      'panel.balance.error': 'Balance query failed: {error}',
+      'panel.balance.refreshing': 'Refreshing…',
+      'panel.session.title': 'This conversation',
+      'panel.session.cost': 'Accumulated cost',
+      'panel.session.input': 'Input tokens',
+      'panel.session.output': 'Output tokens',
+      'panel.session.cache': 'Cached tokens',
+      'panel.session.model': 'Model',
+      'panel.session.calls': 'API calls',
+      'panel.session.unavailable': 'No billed model calls yet',
+      'panel.session.partialUnpriced': 'Some models have no configured price; the total covers priced models only',
+      'panel.calls.title': 'Call detail',
+      'panel.calls.model': 'Model',
+      'panel.calls.input': 'In',
+      'panel.calls.output': 'Out',
+      'panel.calls.cache': 'Cached',
+      'panel.calls.cost': 'Cost',
+      'panel.empty': 'No calls yet',
+      'panel.unpriced': 'Not set',
+    };
+
+    // --- Formatting ------------------------------------------------------
+
+    function formatCount(value) {
+      return typeof value === 'number' ? value.toLocaleString('en-US') : String(value);
+    }
+
+    function formatCost(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      if (value === 0) return '¥0.0000';
+      return `¥${value.toFixed(4)}`;
+    }
+
+    function formatAmount(value, currency) {
+      const text = typeof value === 'string' ? value : String(value ?? '');
+      return currency === 'CNY' ? `¥${text}` : `${text} ${currency}`;
+    }
+
+    // --- Balance fetch (module-level cache) -----------------------------
+
+    // Shared across session switches so remounting the view never refetches.
+    let balanceCache = null;
+
+    function normalizeBalance(data) {
+      const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
+      const info = infos.find((entry) => entry !== null && typeof entry === 'object' && entry.currency === 'CNY')
+        ?? infos[0]
+        ?? null;
+      return {
+        isAvailable: data?.is_available === true,
+        currency: info?.currency ?? 'CNY',
+        total: info?.total_balance ?? '—',
+        granted: info?.granted_balance ?? '—',
+        toppedUp: info?.topped_up_balance ?? '—',
+      };
+    }
+
+    function useBalance() {
+      const [state, setState] = React.useState(() => balanceCache === null
+        ? { status: 'idle', data: null, error: null, fetchedAt: null }
+        : { status: 'ready', data: balanceCache.data, error: null, fetchedAt: balanceCache.fetchedAt });
+
+      const load = React.useCallback(async () => {
+        setState((previous) => ({ ...previous, status: 'loading' }));
+        try {
+          const response = await fetch('/token-cost-monitor/balance', {
+            headers: { Accept: 'application/json' },
+            cache: 'no-store',
+          });
+          let body = null;
+          try { body = await response.json(); } catch (_error) { body = null; }
+          if (!response.ok || body === null || body.ok !== true) {
+            const error = body !== null && typeof body === 'object' && typeof body.error === 'string'
+              ? body.error
+              : `http-${response.status}`;
+            setState({ status: 'error', data: null, error, fetchedAt: Date.now() });
+            return;
+          }
+          const data = normalizeBalance(body.data);
+          balanceCache = { data, fetchedAt: Date.now() };
+          setState({ status: 'ready', data, error: null, fetchedAt: Date.now() });
+        } catch (_error) {
+          setState({ status: 'error', data: null, error: 'network', fetchedAt: Date.now() });
+        }
+      }, []);
+
+      React.useEffect(() => {
+        if (balanceCache === null) void load();
+      }, [load]);
+
+      return { ...state, refresh: load };
+    }
+
+    // --- Icon (original artwork) ---------------------------------------
+
+    function walletIcon(size) {
+      const px = size === undefined ? 14 : size;
+      return h('svg', {
+        viewBox: '0 0 24 24',
+        width: px,
+        height: px,
+        fill: 'none',
+        'aria-hidden': true,
+        focusable: false,
+      },
+        h('rect', {
+          x: 3.25, y: 6.5, width: 17.5, height: 13, rx: 2.5,
+          stroke: 'currentColor', strokeWidth: 1.5,
+        }),
+        h('path', { d: 'M3.25 10.5h17.5', stroke: 'currentColor', strokeWidth: 1.5 }),
+        h('path', {
+          d: 'M20.75 13.5h-3.25a2 2 0 0 1 0-4h3.25',
+          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round',
+        }),
+        h('circle', { cx: 17.25, cy: 11.5, r: 0.8, fill: 'currentColor' }),
+      );
+    }
+
+    // --- Building blocks -------------------------------------------------
+
+    function DetailList(props) {
+      const rows = props.rows;
+      return h('dl', { className: 'wcm-details' }, rows.map((row, index) =>
+        h(React.Fragment, { key: index },
+          h('dt', null, row[0]),
+          h('dd', null, row[1]),
+        )));
+    }
+
+    function CallTable(props) {
+      const t = props.t;
+      const calls = props.calls;
+      if (calls.length === 0) {
+        return h('div', { className: 'wcm-empty' }, t('panel.empty'));
+      }
+      return h('table', { className: 'wcm-table' },
+        h('thead', null,
+          h('tr', null,
+            h('th', null, t('panel.calls.model')),
+            h('th', null, t('panel.calls.input')),
+            h('th', null, t('panel.calls.output')),
+            h('th', null, t('panel.calls.cache')),
+            h('th', null, t('panel.calls.cost')),
+          ),
+        ),
+        h('tbody', null, calls.map((call, index) =>
+          h('tr', { key: index },
+            h('td', { className: 'wcm-model' }, call.model),
+            h('td', null, formatCount(call.inputTokens)),
+            h('td', null, formatCount(call.outputTokens)),
+            h('td', null, formatCount(call.cacheTokens)),
+            h('td', { className: 'wcm-cost' }, call.priced ? formatCost(call.cost) : t('panel.unpriced')),
+          ))),
+      );
+    }
+
+    // --- The session view ----------------------------------------------
+
+    function WalletView(props) {
+      const t = props.t;
+      const useProjection = props.useProjection ?? (() => undefined);
+      const cost = useProjection('tokenCost');
+      const balance = useBalance();
+      const balanceRows = balance.status === 'ready' && balance.data !== null
+        ? [
+          [t('panel.balance.total'), formatAmount(balance.data.total, balance.data.currency)],
+          [t('panel.balance.topUp'), formatAmount(balance.data.toppedUp, balance.data.currency)],
+          [t('panel.balance.granted'), formatAmount(balance.data.granted, balance.data.currency)],
+          [t('panel.balance.currency'), balance.data.currency],
+          [t('panel.balance.updatedAt'), balance.fetchedAt === null ? '—' : new Date(balance.fetchedAt).toLocaleString()],
+        ]
+        : null;
+
+      return h('div', { className: 'wcm-view' },
+        h('style', null, CSS),
+        h('div', { className: 'wcm-viewInner' },
+          h('header', { className: 'wcm-viewHeader' },
+            h('div', { className: 'wcm-viewTitle' }, walletIcon(18), t('view.title')),
+            h('button', {
+              type: 'button',
+              className: 'wcm-refresh',
+              disabled: balance.status === 'loading',
+              onClick: () => { void balance.refresh(); },
+            }, balance.status === 'loading' ? t('panel.balance.refreshing') : t('panel.refresh')),
+          ),
+
+          h('section', { className: 'wcm-card' },
+            h('div', { className: 'wcm-cardTitle' }, t('panel.balance.title')),
+            balanceRows !== null
+              ? h(DetailList, { rows: balanceRows })
+              : h('div', { className: balance.status === 'error' ? 'wcm-error' : 'wcm-note' },
+                balance.status === 'error'
+                  ? t('panel.balance.error', { error: balance.error ?? 'unknown' })
+                  : t('panel.balance.loading')),
+          ),
+
+          h('section', { className: 'wcm-card' },
+            h('div', { className: 'wcm-cardTitle' }, t('panel.session.title')),
+            cost === undefined
+              ? h('div', { className: 'wcm-note' }, t('panel.session.unavailable'))
+              : h(React.Fragment, null,
+                h(DetailList, {
+                  rows: [
+                    [t('panel.session.cost'), cost.unpricedCalls > 0 && cost.total === 0
+                      ? t('panel.unpriced')
+                      : formatCost(cost.total) ?? '—'],
+                    [t('panel.session.input'), formatCount(cost.inputTokens)],
+                    [t('panel.session.output'), formatCount(cost.outputTokens)],
+                    [t('panel.session.cache'), formatCount(cost.cacheTokens)],
+                    [t('panel.session.model'), cost.lastModel ?? '—'],
+                    [t('panel.session.calls'), String(cost.calls)],
+                  ],
+                }),
+                cost.unpricedCalls > 0
+                  ? h('div', { className: 'wcm-note' }, t('panel.session.partialUnpriced'))
+                  : null,
+              ),
+          ),
+
+          h('section', { className: 'wcm-card' },
+            h('div', { className: 'wcm-cardTitle' }, t('panel.calls.title')),
+            h(CallTable, { t: t, calls: cost === undefined ? [] : cost.recentCalls }),
+          ),
+        ),
+      );
+    }
+
+    // --- Styles ---------------------------------------------------------
+    // Uses the same alias tokens and type scale as the shipped conversation
+    // surfaces so the view reads as part of the product.
+
+    const CSS = `
+.wcm-view {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 32px 24px 48px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.wcm-viewInner {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  gap: 20px;
+}
+.wcm-viewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.wcm-viewTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.wcm-viewTitle svg { width: 18px; height: 18px; flex: none; }
+.wcm-card {
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  padding: 16px;
+  background: var(--dsw-alias-card-fill, transparent);
+}
+.wcm-cardTitle {
+  margin-bottom: 12px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  font-size: 13px;
+}
+.wcm-details {
+  display: grid;
+  grid-template-columns: minmax(88px, auto) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+}
+.wcm-details dt, .wcm-details dd { min-width: 0; margin: 0; }
+.wcm-details dd {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.wcm-refresh {
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: var(--dsw-radius-sm);
+}
+.wcm-refresh:disabled { cursor: default; opacity: 0.6; }
+@media (hover: hover) {
+  .wcm-refresh:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+.wcm-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--dsw-alias-label-tertiary);
+}
+.wcm-table th {
+  padding: 0 0 6px;
+  font-weight: 400;
+  text-align: left;
+  color: var(--dsw-alias-label-tertiary);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.wcm-table th:not(:first-child),
+.wcm-table td:not(:first-child) { text-align: right; }
+.wcm-table td {
+  padding: 4px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.wcm-model { white-space: nowrap; }
+.wcm-cost { font-weight: 500; }
+.wcm-empty { color: var(--dsw-alias-label-tertiary); }
+.wcm-note { color: var(--dsw-alias-label-tertiary); }
+.wcm-error { color: var(--dsw-alias-state-error-primary, #d05050); }
+`;
+
+    // --- Plugin entry ----------------------------------------------------
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(
+          () => ctx.locale.register(NS, { zh, en }),
+          'token-cost-monitor: dictionaries',
+        );
+        const t = ctx.locale.bind(NS);
+        // One session view beside Chat (order 0) and Trajectory (order 10).
+        ctx.slots.inject('conversation.view', () => ctx.slots.register({
+          name: 'conversation.view',
+          id: 'wallet',
+          order: 20,
+          locale: NS,
+          label: () => t('view.wallet'),
+        }, WalletView));
+      },
+    };
+  },
+});

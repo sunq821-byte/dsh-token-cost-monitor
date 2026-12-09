@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "余额与费用",
+    "description": "新增「余额」会话视图，展示 DeepSeek API 余额与当前对话累计费用。",
+    "detail": "docs/DETAIL.md"
+  }
+}

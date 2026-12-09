@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Balance & cost",
+    "description": "Adds a Balance session view showing the DeepSeek API balance and this conversation's accumulated cost.",
+    "detail": "docs/DETAIL.md"
+  }
+}
