@@ -2,9 +2,10 @@
  * Client half of the token-cost monitor.
  *
  * Contributes one DSH session view (`conversation.view`) beside Chat and
- * Trajectory: the tab opens a full-surface page with the account balance, the
- * current conversation's accumulated cost, and the per-call detail. It is a
- * session-scoped view, so switching sessions switches the figures with it.
+ * Trajectory: the tab opens a dashboard with the account balance and the
+ * current conversation's accumulated cost side by side, and the per-call
+ * detail below them. It is a session-scoped view, so switching sessions
+ * switches the figures with it.
  *
  * Real data:
  * - cost comes from the host `tokenCost` session projection via `useProjection`;
@@ -31,7 +32,7 @@ window.__ModuleLoader__.load({
       'panel.balance.topUp': '充值余额',
       'panel.balance.granted': '赠送余额',
       'panel.balance.currency': '币种',
-      'panel.balance.updatedAt': '最近更新',
+      'panel.balance.updatedAt': '更新',
       'panel.balance.loading': '正在查询余额…',
       'panel.balance.error': '余额查询失败：{error}',
       'panel.balance.refreshing': '刷新中…',
@@ -41,7 +42,7 @@ window.__ModuleLoader__.load({
       'panel.session.output': '输出 Token',
       'panel.session.cache': '缓存 Token',
       'panel.session.model': '模型',
-      'panel.session.calls': 'API 调用次数',
+      'panel.session.calls': '调用',
       'panel.session.unavailable': '暂无带 usage 的模型调用',
       'panel.session.partialUnpriced': '部分模型价格未配置，累计费用仅含已配置模型',
       'panel.calls.title': '费用明细',
@@ -73,7 +74,7 @@ window.__ModuleLoader__.load({
       'panel.session.output': 'Output tokens',
       'panel.session.cache': 'Cached tokens',
       'panel.session.model': 'Model',
-      'panel.session.calls': 'API calls',
+      'panel.session.calls': 'Calls',
       'panel.session.unavailable': 'No billed model calls yet',
       'panel.session.partialUnpriced': 'Some models have no configured price; the total covers priced models only',
       'panel.calls.title': 'Call detail',
@@ -158,10 +159,10 @@ window.__ModuleLoader__.load({
       return { ...state, refresh: load };
     }
 
-    // --- Icon (original artwork) ---------------------------------------
+    // --- Line icons (original artwork) ---------------------------------
 
-    function walletIcon(size) {
-      const px = size === undefined ? 14 : size;
+    function svg(children, size) {
+      const px = size === undefined ? 16 : size;
       return h('svg', {
         viewBox: '0 0 24 24',
         width: px,
@@ -169,29 +170,85 @@ window.__ModuleLoader__.load({
         fill: 'none',
         'aria-hidden': true,
         focusable: false,
-      },
-        h('rect', {
-          x: 3.25, y: 6.5, width: 17.5, height: 13, rx: 2.5,
-          stroke: 'currentColor', strokeWidth: 1.5,
-        }),
-        h('path', { d: 'M3.25 10.5h17.5', stroke: 'currentColor', strokeWidth: 1.5 }),
-        h('path', {
-          d: 'M20.75 13.5h-3.25a2 2 0 0 1 0-4h3.25',
-          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round',
-        }),
+      }, children);
+    }
+
+    const stroke = { stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' };
+
+    function walletIcon(size) {
+      return svg([
+        h('rect', { x: 3.25, y: 6.5, width: 17.5, height: 13, rx: 2.5, ...stroke }),
+        h('path', { d: 'M3.25 10.5h17.5', ...stroke }),
+        h('path', { d: 'M20.75 13.5h-3.25a2 2 0 0 1 0-4h3.25', ...stroke }),
         h('circle', { cx: 17.25, cy: 11.5, r: 0.8, fill: 'currentColor' }),
-      );
+      ], size);
+    }
+
+    function coinsIcon(size) {
+      return svg([
+        h('circle', { cx: 9, cy: 9, r: 5.5, ...stroke }),
+        h('path', { d: 'M14.5 6a5.5 5.5 0 0 1 0 11', ...stroke }),
+        h('path', { d: 'M9 6.5v5M6.5 9h5', ...stroke }),
+      ], size);
+    }
+
+    function chartIcon(size) {
+      return svg([
+        h('path', { d: 'M4 19V5M4 19h16', ...stroke }),
+        h('path', { d: 'M7.5 15l3-3.5 3 2 4.5-5', ...stroke }),
+      ], size);
+    }
+
+    function listIcon(size) {
+      return svg([
+        h('path', { d: 'M8 6h12M8 12h12M8 18h12', ...stroke }),
+        h('circle', { cx: 4, cy: 6, r: 1, fill: 'currentColor' }),
+        h('circle', { cx: 4, cy: 12, r: 1, fill: 'currentColor' }),
+        h('circle', { cx: 4, cy: 18, r: 1, fill: 'currentColor' }),
+      ], size);
+    }
+
+    function arrowUpIcon(size) {
+      return svg([
+        h('path', { d: 'M12 19V5M6.5 10.5L12 5l5.5 5.5', ...stroke }),
+      ], size);
+    }
+
+    function arrowDownIcon(size) {
+      return svg([
+        h('path', { d: 'M12 5v14M6.5 13.5L12 19l5.5-5.5', ...stroke }),
+      ], size);
+    }
+
+    function dbIcon(size) {
+      return svg([
+        h('ellipse', { cx: 12, cy: 6, rx: 7, ry: 3, ...stroke }),
+        h('path', { d: 'M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6', ...stroke }),
+        h('path', { d: 'M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3', ...stroke }),
+      ], size);
+    }
+
+    function refreshIcon(size) {
+      return svg([
+        h('path', { d: 'M20 12a8 8 0 1 1-2.34-5.66', ...stroke }),
+        h('path', { d: 'M20 4v5h-5', ...stroke }),
+      ], size);
     }
 
     // --- Building blocks -------------------------------------------------
 
-    function DetailList(props) {
-      const rows = props.rows;
-      return h('dl', { className: 'wcm-details' }, rows.map((row, index) =>
-        h(React.Fragment, { key: index },
-          h('dt', null, row[0]),
-          h('dd', null, row[1]),
-        )));
+    function tokenRow(icon, label, value) {
+      return h('div', { className: 'wcm-tokenRow' },
+        h('span', { className: 'wcm-metricLabel' }, icon(13), label),
+        h('span', { className: 'wcm-metricValue' }, value),
+      );
+    }
+
+    function metric(label, value) {
+      return h('div', { className: 'wcm-metric' },
+        h('div', { className: 'wcm-metricLabel' }, label),
+        h('div', { className: 'wcm-metricValue' }, value),
+      );
     }
 
     function CallTable(props) {
@@ -228,65 +285,90 @@ window.__ModuleLoader__.load({
       const useProjection = props.useProjection ?? (() => undefined);
       const cost = useProjection('tokenCost');
       const balance = useBalance();
-      const balanceRows = balance.status === 'ready' && balance.data !== null
-        ? [
-          [t('panel.balance.total'), formatAmount(balance.data.total, balance.data.currency)],
-          [t('panel.balance.topUp'), formatAmount(balance.data.toppedUp, balance.data.currency)],
-          [t('panel.balance.granted'), formatAmount(balance.data.granted, balance.data.currency)],
-          [t('panel.balance.currency'), balance.data.currency],
-          [t('panel.balance.updatedAt'), balance.fetchedAt === null ? '—' : new Date(balance.fetchedAt).toLocaleString()],
-        ]
-        : null;
+
+      const balanceReady = balance.status === 'ready' && balance.data !== null;
+      const balanceTotal = balanceReady ? formatAmount(balance.data.total, balance.data.currency) : '—';
+      const balanceCurrency = balanceReady ? balance.data.currency : '—';
+      const balanceUpdated = balanceReady && balance.fetchedAt !== null
+        ? new Date(balance.fetchedAt).toLocaleString()
+        : '—';
+
+      const costValue = cost === undefined ? null : cost;
+      const costTotal = costValue === null
+        ? '—'
+        : costValue.unpricedCalls > 0 && costValue.total === 0
+          ? t('panel.unpriced')
+          : formatCost(costValue.total) ?? '—';
 
       return h('div', { className: 'wcm-view' },
         h('style', null, CSS),
         h('div', { className: 'wcm-viewInner' },
           h('header', { className: 'wcm-viewHeader' },
-            h('div', { className: 'wcm-viewTitle' }, walletIcon(18), t('view.title')),
+            h('div', { className: 'wcm-viewTitle' }, walletIcon(20), t('view.title')),
             h('button', {
               type: 'button',
               className: 'wcm-refresh',
               disabled: balance.status === 'loading',
               onClick: () => { void balance.refresh(); },
-            }, balance.status === 'loading' ? t('panel.balance.refreshing') : t('panel.refresh')),
+            },
+              refreshIcon(14),
+              balance.status === 'loading' ? t('panel.balance.refreshing') : t('panel.refresh'),
+            ),
           ),
 
-          h('section', { className: 'wcm-card' },
-            h('div', { className: 'wcm-cardTitle' }, t('panel.balance.title')),
-            balanceRows !== null
-              ? h(DetailList, { rows: balanceRows })
-              : h('div', { className: balance.status === 'error' ? 'wcm-error' : 'wcm-note' },
-                balance.status === 'error'
-                  ? t('panel.balance.error', { error: balance.error ?? 'unknown' })
-                  : t('panel.balance.loading')),
-          ),
-
-          h('section', { className: 'wcm-card' },
-            h('div', { className: 'wcm-cardTitle' }, t('panel.session.title')),
-            cost === undefined
-              ? h('div', { className: 'wcm-note' }, t('panel.session.unavailable'))
-              : h(React.Fragment, null,
-                h(DetailList, {
-                  rows: [
-                    [t('panel.session.cost'), cost.unpricedCalls > 0 && cost.total === 0
-                      ? t('panel.unpriced')
-                      : formatCost(cost.total) ?? '—'],
-                    [t('panel.session.input'), formatCount(cost.inputTokens)],
-                    [t('panel.session.output'), formatCount(cost.outputTokens)],
-                    [t('panel.session.cache'), formatCount(cost.cacheTokens)],
-                    [t('panel.session.model'), cost.lastModel ?? '—'],
-                    [t('panel.session.calls'), String(cost.calls)],
-                  ],
-                }),
-                cost.unpricedCalls > 0
-                  ? h('div', { className: 'wcm-note' }, t('panel.session.partialUnpriced'))
-                  : null,
+          h('div', { className: 'wcm-grid' },
+            // --- account balance ---
+            h('section', { className: 'wcm-card' },
+              h('div', { className: 'wcm-cardHead' }, coinsIcon(16), t('panel.balance.title')),
+              h('div', { className: 'wcm-hero' },
+                h('div', { className: 'wcm-heroValue' }, balanceTotal),
+                h('div', { className: 'wcm-heroLabel' }, t('panel.balance.total')),
               ),
+              h('div', { className: 'wcm-divider', 'aria-hidden': true }),
+              balanceReady
+                ? h('div', { className: 'wcm-metrics' },
+                  metric(t('panel.balance.topUp'), formatAmount(balance.data.toppedUp, balance.data.currency)),
+                  metric(t('panel.balance.granted'), formatAmount(balance.data.granted, balance.data.currency)),
+                )
+                : h('div', { className: balance.status === 'error' ? 'wcm-error' : 'wcm-note' },
+                  balance.status === 'error'
+                    ? t('panel.balance.error', { error: balance.error ?? 'unknown' })
+                    : t('panel.balance.loading')),
+              h('div', { className: 'wcm-foot' },
+                h('span', { className: 'wcm-footText' }, `${t('panel.balance.currency')} ${balanceCurrency}`),
+                h('span', { className: 'wcm-footText' }, `${t('panel.balance.updatedAt')} ${balanceUpdated}`),
+              ),
+            ),
+
+            // --- current conversation ---
+            h('section', { className: 'wcm-card' },
+              h('div', { className: 'wcm-cardHead' }, chartIcon(16), t('panel.session.title')),
+              h('div', { className: 'wcm-hero' },
+                h('div', { className: 'wcm-heroValue' }, costTotal),
+                h('div', { className: 'wcm-heroLabel' }, t('panel.session.cost')),
+              ),
+              h('div', { className: 'wcm-divider', 'aria-hidden': true }),
+              costValue === null
+                ? h('div', { className: 'wcm-note' }, t('panel.session.unavailable'))
+                : h('div', { className: 'wcm-tokenRows' },
+                  tokenRow(arrowUpIcon, t('panel.session.input'), formatCount(costValue.inputTokens)),
+                  tokenRow(arrowDownIcon, t('panel.session.output'), formatCount(costValue.outputTokens)),
+                  tokenRow(dbIcon, t('panel.session.cache'), formatCount(costValue.cacheTokens)),
+                ),
+              costValue !== null && costValue.unpricedCalls > 0
+                ? h('div', { className: 'wcm-note' }, t('panel.session.partialUnpriced'))
+                : null,
+              h('div', { className: 'wcm-foot' },
+                h('span', { className: 'wcm-footText' }, `${t('panel.session.model')} ${costValue?.lastModel ?? '—'}`),
+                h('span', { className: 'wcm-footText' }, `${t('panel.session.calls')} ${costValue?.calls ?? 0}`),
+              ),
+            ),
           ),
 
+          // --- per-call detail, full width below the two cards ---
           h('section', { className: 'wcm-card' },
-            h('div', { className: 'wcm-cardTitle' }, t('panel.calls.title')),
-            h(CallTable, { t: t, calls: cost === undefined ? [] : cost.recentCalls }),
+            h('div', { className: 'wcm-cardHead' }, listIcon(16), t('panel.calls.title')),
+            h(CallTable, { t: t, calls: costValue === null ? [] : costValue.recentCalls }),
           ),
         ),
       );
@@ -307,7 +389,7 @@ window.__ModuleLoader__.load({
   line-height: 20px;
 }
 .wcm-viewInner {
-  max-width: 720px;
+  max-width: 980px;
   margin: 0 auto;
   display: grid;
   gap: 20px;
@@ -322,59 +404,150 @@ window.__ModuleLoader__.load({
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
-.wcm-viewTitle svg { width: 18px; height: 18px; flex: none; }
+.wcm-viewTitle svg { width: 20px; height: 20px; flex: none; }
+
+.wcm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+@media (max-width: 760px) {
+  .wcm-grid { grid-template-columns: 1fr; }
+}
+
 .wcm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg);
-  padding: 16px;
+  padding: 20px;
   background: var(--dsw-alias-card-fill, transparent);
 }
-.wcm-cardTitle {
-  margin-bottom: 12px;
+.wcm-cardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   font-size: 13px;
 }
-.wcm-details {
-  display: grid;
-  grid-template-columns: minmax(88px, auto) minmax(0, 1fr);
-  gap: 6px 16px;
-  margin: 0;
+.wcm-cardHead svg { width: 16px; height: 16px; flex: none; color: var(--dsw-alias-label-tertiary); }
+
+.wcm-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.wcm-heroValue {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.wcm-heroLabel {
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
-.wcm-details dt, .wcm-details dd { min-width: 0; margin: 0; }
-.wcm-details dd {
+
+.wcm-divider {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.wcm-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+.wcm-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wcm-metricLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+.wcm-metricLabel svg { width: 13px; height: 13px; flex: none; }
+.wcm-metricValue {
+  font-size: 14px;
+  font-weight: 500;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.wcm-refresh {
-  border: 0;
-  background: transparent;
+
+.wcm-tokenRows {
+  display: grid;
+  gap: 8px;
+}
+.wcm-tokenRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wcm-tokenRow .wcm-metricValue { text-align: right; }
+
+.wcm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
+}
+.wcm-footText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wcm-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-radius: var(--dsw-radius-sm);
 }
 .wcm-refresh:disabled { cursor: default; opacity: 0.6; }
 @media (hover: hover) {
   .wcm-refresh:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-secondary);
+    color: var(--dsw-alias-label-primary);
   }
 }
+.wcm-refresh svg { width: 14px; height: 14px; flex: none; }
+
 .wcm-table {
   width: 100%;
   border-collapse: collapse;
   color: var(--dsw-alias-label-tertiary);
 }
 .wcm-table th {
-  padding: 0 0 6px;
+  padding: 0 0 8px;
   font-weight: 400;
   text-align: left;
   color: var(--dsw-alias-label-tertiary);
@@ -383,9 +556,14 @@ window.__ModuleLoader__.load({
 .wcm-table th:not(:first-child),
 .wcm-table td:not(:first-child) { text-align: right; }
 .wcm-table td {
-  padding: 4px 0;
+  padding: 7px 0;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
+}
+.wcm-table tbody tr { border-bottom: 0.5px solid var(--dsw-alias-border-l1); }
+.wcm-table tbody tr:last-child { border-bottom: 0; }
+@media (hover: hover) {
+  .wcm-table tbody tr:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .wcm-model { white-space: nowrap; }
 .wcm-cost { font-weight: 500; }
