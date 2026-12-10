@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Contributes a session view showing the DeepSeek API balance and this conversation's accumulated cost.",
+  "description": "Shows the DeepSeek API balance and this conversation's accumulated cost in the bottom status bar, with the balance view as a fallback.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -24,6 +24,8 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-locale"
       ]

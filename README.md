@@ -1,9 +1,10 @@
 # 余额与费用（Balance & Cost）
 
-一个 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 插件：在会话视图标签栏新增「余额」视图，展示 **DeepSeek 官方 API 账户余额** 与 **当前对话的累计费用**。
+一个 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 插件：在 Web 界面**底部状态栏**展示 **DeepSeek 官方 API 账户余额** 与 **当前会话的累计费用**。
 
 ## 功能
 
+- **底部状态栏**：单行显示账户余额与当前会话费用，跟随主题与宿主字号。
 - **账户余额**：总余额 / 充值余额 / 赠送余额 / 币种 / 最近更新时间，支持手动刷新。
 - **当前对话**：按会话累计的费用，输入 / 输出 / 缓存 Token，最近使用的模型，API 调用次数。
 - **费用明细**：最近 50 次模型调用的时间（`年-月-日 时:分:秒`）、模型、Token 与费用。
@@ -12,11 +13,15 @@
 
 ## 界面位置
 
-会话视图标签栏（「对话 / 轨迹 / …」）中的 **「余额」** 标签。
+底部状态栏，即 DSH 核心的根级 `shell.bottom` 槽位（横跨三栏下方，占位会压缩三栏高度）：
 
-- 插槽：`conversation.view`
-- 注册 id：`wallet`
-- 排序：`order: 20`（「对话」0、「轨迹」10 之后）
+- 插槽：`shell.bottom`（`single` / `root`）
+- 注册 id：`wallet-status`
+- 示例格式：`余额 ¥12.80`、`本会话 ¥0.036`（金额来自真实数据，不写死）
+- 只读**当前主视图持有的会话**（Session 列表的 `retainedBy.mainView`），没有活动会话时费用一栏隐藏，不会复用其它会话的数字。
+- 兼容降级：宿主未声明 `shell.bottom` 时，自动回退到原来的 `conversation.view`「余额」视图（id `wallet`，order 20）。两个入口不会同时展示同一组数字。
+
+> 旧版本文档中的「会话视图标签栏」入口现在是**降级入口**，仅在底部栏不可用时出现。
 
 ## 安装与启用
 
@@ -24,7 +29,7 @@
 
 1. 打开 DSH 的「插件」页面；
 2. 选择「添加插件」，指向本目录（或安装打包后的目录）；
-3. 启用后刷新页面，顶部标签栏出现「余额」。
+3. 启用后刷新页面，底部出现状态栏。
 
 开发时也可以使用 `plugin_manager` 的 `install_bundle` / `set_bundle` 进行安装与重载。
 
@@ -34,12 +39,13 @@
 
 | 数据 | 来源 | 说明 |
 |---|---|---|
-| 费用 | 宿主端 `tokenCost` 会话投影 | 对每次 `assistant/message` 的真实 `usage` 折叠，不读聊天文本、不估算 |
+| 费用 | 宿主端 `tokenCost` 会话投影 | 对每次 `assistant/message` 的真实 `usage` 折叠，不读聊天文本、不估算；底部栏读取当前主视图会话已完成的投影值，不自行折叠事件 |
 | 余额 | 宿主端 `GET /token-cost-monitor/balance` 路由 | 解析现有 `DEEPSEEK_API_KEY` 凭据后调用官方 `GET https://api.deepseek.com/user/balance` |
 
 - 费用按会话隔离，切换会话自动更新。
 - 同一 attempt 的重复 usage 只替换不累加；重试记为独立调用，避免重复计费。
-- 余额只在打开页面或手动刷新时请求，不会随每次渲染发起。
+- 余额在插件启动时请求一次，之后每 60 秒刷新，并支持视图内手动刷新；失败时保留最后一次有效数据并标注为旧数据。
+- 前端只请求相对路径 `/token-cost-monitor/balance`，API Key 始终留在宿主端。
 
 ## 价格配置
 
@@ -70,6 +76,7 @@
 - 余额路由本身不带鉴权（DSH web server 没有全局鉴权）；若把 `webServer.host` 改成非回环地址，该网络内的其他机器也能读到余额。请保持默认回环绑定。
 - 费用明细保留最近 50 次调用；累计费用与 Token 总量覆盖整个会话。
 - 投影状态是纯 JSON，价格不写入状态，改价格不需要迁移历史。
+- 底部栏是根级插槽，没有会话绑定；当前会话由「主视图持有」这一公开事实判定，没有活动会话时费用一栏隐藏。这是为了避免把上一个会话或全部会话的费用误显示为当前会话。
 
 ## 开发与测试
 
@@ -80,6 +87,9 @@ node --check client.js
 
 # 宿主纯逻辑验收（重复计费 / 会话隔离 / 价格 / 凭据防护）
 node test/verify.mjs
+
+# 客户端验收（会话切换 / 未知价格 / 余额失败保留 / 注册与降级）
+node test/client.test.mjs
 ```
 
 ## 目录结构
@@ -89,11 +99,13 @@ node test/verify.mjs
 ├── package.json          # bundle 清单（dsh.bundle.patch + dsh.client）
 ├── cordis.patch.yml      # 宿主插件行插入
 ├── index.js              # 宿主端：tokenCost 投影 + 余额路由
-├── client.js             # 客户端：conversation.view 会话视图
+├── client.js             # 客户端：shell.bottom 底部栏 + conversation.view 降级视图
 ├── icon.svg              # 图标
 ├── locale/               # 插件元数据（标题/描述）
 ├── docs/DETAIL.md        # 插件详情页
-└── test/verify.mjs       # 验收脚本
+└── test/
+    ├── verify.mjs        # 宿主纯逻辑验收
+    └── client.test.mjs   # 客户端与插槽注册验收
 ```
 
 ## License

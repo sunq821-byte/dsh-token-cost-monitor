@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Balance & cost",
-    "description": "Adds a Balance session view showing the DeepSeek API balance and this conversation's accumulated cost.",
+    "description": "Shows the DeepSeek API balance and this conversation's accumulated cost in the bottom status bar, falling back to the balance view when the bar is unavailable.",
     "detail": "docs/DETAIL.md"
   }
 }

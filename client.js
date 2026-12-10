@@ -1,16 +1,23 @@
 /**
  * Client half of the token-cost monitor.
  *
- * Contributes one DSH session view (`conversation.view`) beside Chat and
- * Trajectory: the tab opens a dashboard with the account balance and the
- * current conversation's accumulated cost side by side, and the per-call
- * detail below them. It is a session-scoped view, so switching sessions
- * switches the figures with it.
+ * Primary entry: one line in the app frame's root-scoped `shell.bottom` slot,
+ * showing the account balance and the current conversation's accumulated cost.
+ * The bar reads the current conversation from the Session list (`mainView`
+ * retention, the same fact the Session adapter uses to bind the main view) and
+ * the finished `tokenCost` projection value from the per-Session projection
+ * store; it never folds events or caches one conversation's figure for another.
+ *
+ * Fallback entry: the original `conversation.view` dashboard is registered
+ * only when the host does not declare `shell.bottom`. The two entries therefore
+ * never show the same figures in one composition. The dashboard keeps the
+ * balance cards, token totals, and recent-call detail.
  *
  * Real data:
- * - cost comes from the host `tokenCost` session projection via `useProjection`;
- * - balance is fetched from the loopback-only host route on mount and on
- *   manual refresh (never on every render, never with the API key in the page).
+ * - cost comes from the host `tokenCost` session projection;
+ * - balance is fetched from the loopback-only host route once at startup, on a
+ *   slow interval, and on manual refresh (never on every render, never with the
+ *   API key in the page). A failed refresh keeps the last good value.
  */
 
 window.__ModuleLoader__.load({
@@ -54,6 +61,16 @@ window.__ModuleLoader__.load({
       'panel.calls.cost': '费用',
       'panel.empty': '暂无调用记录',
       'panel.unpriced': '价格未配置',
+      'bar.title': '余额与费用',
+      'bar.balance': '余额',
+      'bar.session': '本会话',
+      'bar.loading': '查询中',
+      'bar.updated': '更新',
+      'bar.error': '查询失败',
+      'bar.stale': '显示上次有效数据',
+      'bar.waiting': '等待当前会话的用量投影',
+      'bar.unpriced': '价格未配置',
+      'bar.partial': '部分模型价格未配置',
     };
 
     const en = {
@@ -87,6 +104,16 @@ window.__ModuleLoader__.load({
       'panel.calls.cost': 'Cost',
       'panel.empty': 'No calls yet',
       'panel.unpriced': 'Not set',
+      'bar.title': 'Balance & cost',
+      'bar.balance': 'Balance',
+      'bar.session': 'Session',
+      'bar.loading': 'Loading',
+      'bar.updated': 'Updated',
+      'bar.error': 'Query failed',
+      'bar.stale': 'showing last good data',
+      'bar.waiting': 'Waiting for the current session projection',
+      'bar.unpriced': 'No price',
+      'bar.partial': 'Some models have no price',
     };
 
     // --- Formatting ------------------------------------------------------
@@ -115,10 +142,68 @@ window.__ModuleLoader__.load({
         + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
     }
 
-    // --- Balance fetch (module-level cache) -----------------------------
+    function formatClock(ms) {
+      if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+      const date = new Date(ms);
+      if (Number.isNaN(date.getTime())) return '—';
+      const pad = (value) => String(value).padStart(2, '0');
+      return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
 
-    // Shared across session switches so remounting the view never refetches.
-    let balanceCache = null;
+    /** Compact money for the one-line bar: whole amounts keep cents, sub-unit costs keep precision. */
+    function compactMoney(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      if (value === 0) return '¥0.00';
+      if (value < 0.01) return `¥${value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
+      if (value < 1) return `¥${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`;
+      return `¥${value.toFixed(2)}`;
+    }
+
+    /**
+     * Project one `tokenCost` view to bar text. Unknown models never turn into a
+     * fabricated number: a fully unpriced session reports "unpriced", a partial
+     * one keeps the priced total and is marked as partial.
+     * @param {unknown} view
+     */
+    function formatBarCost(view) {
+      if (view === null || typeof view !== 'object') return null;
+      const total = view.total;
+      if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+      if (view.unpricedCalls > 0 && total === 0) return { kind: 'unpriced', text: null };
+      const text = compactMoney(total);
+      if (text === null) return null;
+      return { kind: view.unpricedCalls > 0 ? 'partial' : 'cost', text };
+    }
+
+    // --- Balance store (shared by the bar and the fallback view) ---------
+
+    const BALANCE_REFRESH_MS = 60000;
+    const BALANCE_URL = '/token-cost-monitor/balance';
+
+    let balanceState = { status: 'idle', data: null, error: null, fetchedAt: null, failedAt: null };
+    const balanceListeners = new Set();
+    let balanceInflight = null;
+    let balanceTimer = null;
+
+    function getBalanceState() {
+      return balanceState;
+    }
+
+    function setBalanceState(next) {
+      balanceState = next;
+      for (const listener of [...balanceListeners]) {
+        try {
+          listener();
+        } catch (_error) {
+          // One broken subscriber must not hide the value from the others.
+        }
+      }
+    }
+
+    function subscribeBalance(listener) {
+      balanceListeners.add(listener);
+      return () => { balanceListeners.delete(listener); };
+    }
 
     function normalizeBalance(data) {
       const infos = Array.isArray(data?.balance_infos) ? data.balance_infos : [];
@@ -134,15 +219,21 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function useBalance() {
-      const [state, setState] = React.useState(() => balanceCache === null
-        ? { status: 'idle', data: null, error: null, fetchedAt: null }
-        : { status: 'ready', data: balanceCache.data, error: null, fetchedAt: balanceCache.fetchedAt });
-
-      const load = React.useCallback(async () => {
-        setState((previous) => ({ ...previous, status: 'loading' }));
+    /**
+     * One balance request at a time. A failure keeps the previous payload and
+     * timestamp, so the bar can label the value as stale instead of blanking it.
+     */
+    async function refreshBalance() {
+      if (balanceInflight !== null) return balanceInflight;
+      const previous = balanceState;
+      setBalanceState({
+        ...previous,
+        status: previous.data === null ? 'loading' : 'refreshing',
+        error: null,
+      });
+      balanceInflight = (async () => {
         try {
-          const response = await fetch('/token-cost-monitor/balance', {
+          const response = await fetch(BALANCE_URL, {
             headers: { Accept: 'application/json' },
             cache: 'no-store',
           });
@@ -152,22 +243,44 @@ window.__ModuleLoader__.load({
             const error = body !== null && typeof body === 'object' && typeof body.error === 'string'
               ? body.error
               : `http-${response.status}`;
-            setState({ status: 'error', data: null, error, fetchedAt: Date.now() });
+            setBalanceState({ ...previous, status: 'error', error, failedAt: Date.now() });
             return;
           }
-          const data = normalizeBalance(body.data);
-          balanceCache = { data, fetchedAt: Date.now() };
-          setState({ status: 'ready', data, error: null, fetchedAt: Date.now() });
+          setBalanceState({
+            status: 'ready',
+            data: normalizeBalance(body.data),
+            error: null,
+            fetchedAt: Date.now(),
+            failedAt: null,
+          });
         } catch (_error) {
-          setState({ status: 'error', data: null, error: 'network', fetchedAt: Date.now() });
+          setBalanceState({ ...previous, status: 'error', error: 'network', failedAt: Date.now() });
+        } finally {
+          balanceInflight = null;
         }
-      }, []);
+      })();
+      return balanceInflight;
+    }
 
+    function startBalanceRefresh() {
+      if (balanceTimer !== null) return;
+      void refreshBalance();
+      balanceTimer = window.setInterval(() => { void refreshBalance(); }, BALANCE_REFRESH_MS);
+    }
+
+    function stopBalanceRefresh() {
+      if (balanceTimer === null) return;
+      window.clearInterval(balanceTimer);
+      balanceTimer = null;
+    }
+
+    function useBalance() {
+      const [state, setState] = React.useState(getBalanceState);
       React.useEffect(() => {
-        if (balanceCache === null) void load();
-      }, [load]);
-
-      return { ...state, refresh: load };
+        setState(getBalanceState());
+        return subscribeBalance(() => setState(getBalanceState()));
+      }, []);
+      return { ...state, refresh: refreshBalance };
     }
 
     // --- Line icons (original artwork) ---------------------------------
@@ -314,7 +427,10 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
-      const balanceReady = balance.status === 'ready' && balance.data !== null;
+      // A failed refresh keeps the last good payload; label it as stale rather
+      // than blanking the cards.
+      const balanceReady = balance.data !== null;
+      const balanceStale = balance.status === 'error' && balance.data !== null;
       const balanceTotal = balanceReady ? formatAmount(balance.data.total, balance.data.currency) : '—';
       const balanceCurrency = balanceReady ? balance.data.currency : '—';
       const balanceUpdated = balanceReady && balance.fetchedAt !== null
@@ -336,11 +452,13 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'wcm-refresh',
-              disabled: balance.status === 'loading',
+              disabled: balance.status === 'loading' || balance.status === 'refreshing',
               onClick: () => { void balance.refresh(); },
             },
               refreshIcon(14),
-              balance.status === 'loading' ? t('panel.balance.refreshing') : t('panel.refresh'),
+              balance.status === 'loading' || balance.status === 'refreshing'
+                ? t('panel.balance.refreshing')
+                : t('panel.refresh'),
             ),
           ),
 
@@ -362,6 +480,10 @@ window.__ModuleLoader__.load({
                   balance.status === 'error'
                     ? t('panel.balance.error', { error: balance.error ?? 'unknown' })
                     : t('panel.balance.loading')),
+              balanceStale
+                ? h('div', { className: 'wcm-note' },
+                  `${t('bar.stale')}${balance.error ? ` (${balance.error})` : ''}`)
+                : null,
               h('div', { className: 'wcm-foot' },
                 h('span', { className: 'wcm-footText' }, `${t('panel.balance.currency')} ${balanceCurrency}`),
                 h('span', { className: 'wcm-footText' }, `${t('panel.balance.updatedAt')} ${balanceUpdated}`),
@@ -398,6 +520,108 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wcm-cardHead' }, listIcon(16), t('panel.calls.title')),
             h(CallTable, { t: t, calls: costValue === null ? [] : costValue.recentCalls }),
           ),
+        ),
+      );
+    }
+
+    // --- Bottom status bar ----------------------------------------------
+    // `shell.bottom` is a root-scoped slot with no Session binding, so the bar
+    // reads the main view's Session from the shared Session list snapshot and
+    // the finished `tokenCost` view from that Session's projection store. The
+    // figure therefore always belongs to the conversation currently retained by
+    // the main view; there is no module-level per-session cost cache.
+
+    /**
+     * The Session retained by the main view. `ui-session` selects the current
+     * binding by this same `mainView` retention, so a root-scoped entry uses the
+     * same public fact instead of guessing a global "current" id.
+     * @param {any} list
+     */
+    function selectCurrentSession(list) {
+      if (list === null || typeof list !== 'object' || !Array.isArray(list.ids)) return undefined;
+      for (const id of list.ids) {
+        const retained = list.byId?.[id]?.retainedBy?.mainView;
+        if (typeof retained === 'number' && retained > 0) return id;
+      }
+      return undefined;
+    }
+
+    /**
+     * The main view's Session id together with its current `tokenCost` view.
+     * @param {any} list
+     */
+    function selectSessionCost(list) {
+      const id = selectCurrentSession(list);
+      if (id === undefined) return { id: undefined, cost: undefined };
+      const cost = list.projectionsBySession?.[id]?.values?.tokenCost;
+      return { id, cost };
+    }
+
+    function sameSessionCost(left, right) {
+      return left !== null && right !== null && left.id === right.id && left.cost === right.cost;
+    }
+
+    function CostStatusBar(props) {
+      const t = props.t;
+      const useSessions = props.useSessions ?? (() => undefined);
+      const session = useSessions(selectSessionCost, sameSessionCost)
+        ?? { id: undefined, cost: undefined };
+      const balance = useBalance();
+
+      const balanceAmount = balance.data !== null
+        ? formatAmount(balance.data.total, balance.data.currency)
+        : null;
+      const balanceStale = balance.status === 'error' && balance.data !== null;
+      const balanceText = balanceAmount !== null
+        ? balanceStale ? `${balanceAmount} *` : balanceAmount
+        : balance.status === 'loading' ? t('bar.loading') : '—';
+      const balanceTitle = balanceAmount !== null
+        ? [
+          `${t('panel.balance.total')} ${balanceAmount}`,
+          `${t('bar.updated')} ${formatClock(balance.fetchedAt)}`,
+          balanceStale ? `${t('bar.stale')}${balance.error ? ` (${balance.error})` : ''}` : null,
+        ].filter(Boolean).join(' · ')
+        : balance.status === 'error'
+          ? `${t('bar.balance')}：${t('bar.error')}${balance.error ? ` (${balance.error})` : ''}`
+          : t('bar.loading');
+
+      const barCost = formatBarCost(session.cost);
+      const costText = session.id === undefined
+        ? null
+        : barCost === null
+          ? '—'
+          : barCost.kind === 'unpriced'
+            ? t('bar.unpriced')
+            : barCost.kind === 'partial'
+              ? `${barCost.text} *`
+              : barCost.text;
+      const costTitle = session.id === undefined
+        ? null
+        : session.cost === undefined
+          ? t('bar.waiting')
+          : [
+            `${t('panel.session.cost')} ${barCost === null
+              ? '—'
+              : barCost.kind === 'unpriced' ? t('bar.unpriced') : barCost.text}`,
+            `${t('panel.session.calls')} ${session.cost.calls}`,
+            session.cost.unpricedCalls > 0 ? t('bar.partial') : null,
+            session.cost.lastModel ? `${t('panel.session.model')} ${session.cost.lastModel}` : null,
+          ].filter(Boolean).join(' · ');
+
+      return h('div', { className: 'wcm-bar', role: 'contentinfo', 'aria-label': t('bar.title') },
+        h('style', null, CSS),
+        h('div', { className: 'wcm-barGroup' },
+          h('span', { className: 'wcm-barBrand', title: t('bar.title') }, walletIcon(12), t('bar.title')),
+        ),
+        h('div', { className: 'wcm-barGroup wcm-barGroupRight' },
+          h('span', {
+            className: balanceStale ? 'wcm-barItem wcm-barStale' : 'wcm-barItem',
+            title: balanceTitle,
+          }, t('bar.balance'), ' ', balanceText),
+          costText === null
+            ? null
+            : h('span', { className: 'wcm-barItem', title: costTitle ?? t('bar.waiting') },
+              t('bar.session'), ' ', costText),
         ),
       );
     }
@@ -599,9 +823,85 @@ window.__ModuleLoader__.load({
 .wcm-empty { color: var(--dsw-alias-label-tertiary); }
 .wcm-note { color: var(--dsw-alias-label-tertiary); }
 .wcm-error { color: var(--dsw-alias-state-error-primary, #d05050); }
+
+/* Bottom status bar (root-scoped shell.bottom occupant). */
+.wcm-bar {
+  box-sizing: border-box;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-overlay, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 24px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wcm-barGroup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.wcm-barGroupRight { justify-content: flex-end; }
+.wcm-barBrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+.wcm-barBrand svg { width: 12px; height: 12px; flex: none; }
+.wcm-barItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+.wcm-barStale { color: var(--dsw-alias-label-tertiary); }
 `;
 
     // --- Plugin entry ----------------------------------------------------
+
+    // One macrotask after the conversation view's slot appears is enough for a
+    // host that declares `shell.bottom` to have done so; older hosts without the
+    // slot fall back to the view instead of losing the entry.
+    const FALLBACK_DELAY_MS = 500;
+
+    // Test seam: a Node harness can load this browser bundle and inspect the
+    // pure selection/formatting helpers without rendering React. The browser
+    // never defines this global.
+    if (typeof globalThis === 'object' && globalThis !== null
+      && typeof globalThis.__TOKEN_COST_MONITOR_TEST__ === 'function') {
+      globalThis.__TOKEN_COST_MONITOR_TEST__({
+        selectCurrentSession,
+        selectSessionCost,
+        CostStatusBar,
+        formatBarCost,
+        compactMoney,
+        formatAmount,
+        formatClock,
+        normalizeBalance,
+        getBalanceState,
+        refreshBalance,
+        subscribeBalance,
+        startBalanceRefresh,
+        stopBalanceRefresh,
+        resetBalance() {
+          setBalanceState({ status: 'idle', data: null, error: null, fetchedAt: null, failedAt: null });
+        },
+        fallbackDelayMs: FALLBACK_DELAY_MS,
+      });
+    }
 
     return {
       inject: ['slots', 'locale'],
@@ -610,15 +910,60 @@ window.__ModuleLoader__.load({
           () => ctx.locale.register(NS, { zh, en }),
           'token-cost-monitor: dictionaries',
         );
+        ctx.effect(() => {
+          startBalanceRefresh();
+          return () => stopBalanceRefresh();
+        }, 'token-cost-monitor: balance refresh');
         const t = ctx.locale.bind(NS);
-        // One session view beside Chat (order 0) and Trajectory (order 10).
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'wallet',
-          order: 20,
-          locale: NS,
-          label: () => t('view.wallet'),
-        }, WalletView));
+
+        let disposeBar = null;
+
+        // Primary entry: the app frame's bottom seat. `shell.bottom` is a
+        // single cell: leave it alone when another plugin already occupies it,
+        // and keep the view fallback instead of shadowing that occupant.
+        ctx.slots.inject('shell.bottom', () => {
+          const occupied = typeof ctx.slots.entries === 'function'
+            && ctx.slots.entries('shell.bottom').length > 0;
+          if (occupied) return undefined;
+          try {
+            disposeBar = ctx.slots.register({
+              name: 'shell.bottom',
+              id: 'wallet-status',
+              order: 0,
+              locale: NS,
+            }, CostStatusBar);
+          } catch (_error) {
+            disposeBar = null;
+            return undefined;
+          }
+          return disposeBar;
+        });
+
+        // Degradation: a host that never declares `shell.bottom` keeps the
+        // original conversation view. The bar's declaration lands first at
+        // boot, so the two entries do not show the same figures together.
+        ctx.slots.inject('conversation.view', () => {
+          if (disposeBar !== null) return undefined;
+          let disposeView = null;
+          const timer = setTimeout(() => {
+            if (disposeBar !== null || disposeView !== null) return;
+            disposeView = ctx.slots.register({
+              name: 'conversation.view',
+              id: 'wallet',
+              order: 20,
+              locale: NS,
+              label: () => t('view.wallet'),
+            }, WalletView);
+          }, FALLBACK_DELAY_MS);
+          return () => {
+            clearTimeout(timer);
+            if (disposeView !== null) {
+              const dispose = disposeView;
+              disposeView = null;
+              dispose();
+            }
+          };
+        });
       },
     };
   },

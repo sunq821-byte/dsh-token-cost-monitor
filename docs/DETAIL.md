@@ -1,25 +1,27 @@
 # 余额与费用（Balance & cost）
 
-在会话视图标签栏（「对话 / 轨迹 / …」）新增一个 **「余额」会话视图**。点进去在主内容区展示账户余额、当前对话累计费用与费用明细。
+在 Web 界面**底部状态栏**展示账户余额与当前会话累计费用。底部栏由 DSH 核心的根级 `shell.bottom` 槽位提供，横跨三栏下方。
 
-Adds a **Balance session view** beside Chat and Trajectory in the view tab bar.
+Adds a **bottom status bar** with the DeepSeek account balance and the current conversation's accumulated cost.
 
 ## 功能
 
+- **底部状态栏**：单行显示「余额」与「本会话」，跟随宿主主题与字号。
 - **账户余额**：DeepSeek 官方 API 余额（总余额 / 充值余额 / 赠送余额 / 币种 / 最近更新时间），支持手动刷新。
 - **当前对话**：按会话累计的费用，含输入 / 输出 / 缓存 Token、最近使用的模型、API 调用次数。
 - **费用明细**：最近 50 次模型调用的时间（`年-月-日 时:分:秒`）、模型、Token 与费用。
 - 按模型区分计费；未知模型显示“价格未配置”。
-- 切换会话时自动更新；余额只在打开页面或手动刷新时请求。
+- 切换会话时自动更新；余额在启动时、每 60 秒及手动刷新时请求。
 
 ## 数据来源
 
-- **费用**：宿主端 `tokenCost` 会话投影，对每次 `assistant/message` 返回的真实 `usage` 折叠（不读聊天文本、不估算）。
+- **费用**：宿主端 `tokenCost` 会话投影，对每次 `assistant/message` 返回的真实 `usage` 折叠（不读聊天文本、不估算）。底部栏读取当前主视图会话已完成的投影值，不自行折叠事件。
 - **余额**：宿主端 `GET /token-cost-monitor/balance` 路由，解析现有 `DEEPSEEK_API_KEY` 凭据后调用官方 `GET https://api.deepseek.com/user/balance`。API Key 始终留在宿主端，不进入前端。
 
 ## 界面位置
 
-这是一个 `conversation.view` 会话视图（`id: wallet`, `order: 20`），排在「对话」(0) 与「轨迹」(10) 之后。它不再占用底部状态栏。
+- 主入口：根级 `shell.bottom` 槽位，注册 id `wallet-status`。只读当前主视图持有的会话（Session 列表的 `retainedBy.mainView`）；没有活动会话时费用一栏隐藏。
+- 降级入口：宿主未声明 `shell.bottom` 时，回退到 `conversation.view` 会话视图（`id: wallet`, `order: 20`）。两个入口不会同时展示同一组数字。
 
 ## 价格配置
 
