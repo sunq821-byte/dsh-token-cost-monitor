@@ -628,7 +628,12 @@ window.__ModuleLoader__.load({
 
     // --- Styles ---------------------------------------------------------
     // Uses the same alias tokens and type scale as the shipped conversation
-    // surfaces so the view reads as part of the product.
+    // surfaces so the view reads as part of the product. The bottom bar's own
+    // surface follows the host frame: `.bottomRow` (the shell.bottom wrapper in
+    // ui-layout) paints `--dsw-alias-bg-base`, so the bar uses the same token
+    // instead of the popover-only `--dsw-alias-bg-overlay`. The hairline uses
+    // border-l2 (the host's card/composer boundary) so the strip stays legible
+    // now that its fill matches the content above it.
 
     const CSS = `
 .wcm-view {
@@ -822,7 +827,7 @@ window.__ModuleLoader__.load({
 .wcm-cost { font-weight: 500; }
 .wcm-empty { color: var(--dsw-alias-label-tertiary); }
 .wcm-note { color: var(--dsw-alias-label-tertiary); }
-.wcm-error { color: var(--dsw-alias-state-error-primary, #d05050); }
+.wcm-error { color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary)); }
 
 /* Bottom status bar (root-scoped shell.bottom occupant). */
 .wcm-bar {
@@ -833,8 +838,8 @@ window.__ModuleLoader__.load({
   justify-content: space-between;
   gap: 16px;
   padding: 0 12px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-overlay, transparent);
+  border-top: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l1));
+  background: var(--dsw-alias-bg-base, transparent);
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 24px;

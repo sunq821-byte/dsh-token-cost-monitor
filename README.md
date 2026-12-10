@@ -4,7 +4,7 @@
 
 ## 功能
 
-- **底部状态栏**：单行显示账户余额与当前会话费用，跟随主题与宿主字号。
+- **底部状态栏**：单行显示账户余额与当前会话费用，跟随 DSH 浅色/深色主题与宿主字号。
 - **账户余额**：总余额 / 充值余额 / 赠送余额 / 币种 / 最近更新时间，支持手动刷新。
 - **当前对话**：按会话累计的费用，输入 / 输出 / 缓存 Token，最近使用的模型，API 调用次数。
 - **费用明细**：最近 50 次模型调用的时间（`年-月-日 时:分:秒`）、模型、Token 与费用。
@@ -22,6 +22,23 @@
 - 兼容降级：宿主未声明 `shell.bottom` 时，自动回退到原来的 `conversation.view`「余额」视图（id `wallet`，order 20）。两个入口不会同时展示同一组数字。
 
 > 旧版本文档中的「会话视图标签栏」入口现在是**降级入口**，仅在底部栏不可用时出现。
+
+## 主题与配色
+
+底部栏不写死颜色，全部使用 DSH 主题语义变量，随客户端的浅色/深色模式自动切换。DSH 通过 `body[data-ds-dark-theme]` 切换 alias token，主题服务写在 `body` 上的 token 覆盖层同样会生效。
+
+| 用途 | Token | 依据 |
+|---|---|---|
+| 底栏表面 | `--dsw-alias-bg-base` | 与宿主 `shell.bottom` 包装层（AppFrame `.bottomRow`）使用同一表面 |
+| 顶部分隔线 | `--dsw-alias-border-l2`（回退 `--dsw-alias-border-l1`） | 宿主卡片 / composer 边界 |
+| 主文字 | `--dsw-alias-label-primary` | 视图标题与金额 |
+| 次文字 | `--dsw-alias-label-secondary` | 底栏数值、正文 |
+| 三级文字 | `--dsw-alias-label-tertiary` | 品牌、旧数据提示、注释 |
+| 错误提示 | `--dsw-alias-state-error-primary` | 回退到 `--dsw-alias-label-secondary` |
+| 卡片表面 | `--dsw-alias-card-fill` | 降级视图卡片 |
+
+- 旧数据 `*` 沿用所在项的语义文字色，不单独引入低对比状态色；`*` 与 tooltip 共同提示。
+- 不使用 `--dsw-alias-bg-overlay`：它面向 popover / overlay，深色下会把底栏变成中灰条。
 
 ## 安装与启用
 
